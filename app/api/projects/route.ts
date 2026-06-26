@@ -1,0 +1,89 @@
+// app/api/projects/route.ts
+import { createServerClient } from '@supabase/ssr'
+import { cookies } from 'next/headers'
+import { NextResponse, NextRequest } from 'next/server'
+
+// 👈 FIX 1: Force Next.js to bypass caching and fetch live data every single time
+export const dynamic = 'force-dynamic'
+
+// 1. GET ALL PROJECTS (With functional status filtering)
+export async function GET(request: NextRequest) {
+  try {
+    const cookieStore = await cookies()
+    const supabase = createServerClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+      {
+        cookies: {
+          getAll() { return cookieStore.getAll() },
+          setAll() {}, 
+        },
+      }
+    )
+
+    // 👈 FIX 2: Read the status query param from the URL (e.g., /api/projects?status=active)
+    const { searchParams } = new URL(request.url)
+    const statusFilter = searchParams.get('status')
+
+    let query = supabase
+      .from('projects')
+      .select('*')
+      .order('created_at', { ascending: false })
+
+    // If a status filter is passed from the page buttons, apply it to the database query
+    if (statusFilter && statusFilter !== 'all') {
+      query = query.eq('status', statusFilter)
+    }
+
+    const { data, error } = await query
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 400 })
+    }
+
+    return NextResponse.json(data || [])
+  } catch (err) {
+    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 })
+  }
+}
+
+// 2. CREATE A NEW PROJECT
+export async function POST(request: Request) {
+  try {
+    const cookieStore = await cookies()
+    const supabase = createServerClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+      {
+        cookies: {
+          getAll() { return cookieStore.getAll() },
+          setAll(cookiesToSet) {
+            try {
+              cookiesToSet.forEach(({ name, value, options }) =>
+                cookieStore.set(name, value, options)
+              )
+            } catch {}
+          },
+        },
+      }
+    )
+
+    const body = await request.json()
+
+    const { data, error } = await supabase
+      .from('projects')
+      .insert([body])
+      .select()
+      .single()
+
+    if (error) {
+      console.error('Supabase project insert error:', error.message)
+      return NextResponse.json({ error: error.message }, { status: 400 })
+    }
+
+    return NextResponse.json(data, { status: 201 })
+  } catch (err) {
+    console.error('Server POST crash:', err)
+    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 })
+  }
+}
